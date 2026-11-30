@@ -2,14 +2,16 @@
 
 Strategy: wait for a dip (price down >= k% of the rolling N-minute range,
 and >= a minimum drop, with a short stability confirmation), buy once, and
-hold to the end of the window. No trailing stop, no time stop: the rebound
-is kept whole instead of being sold by a tight exit.
+hold — with a trailing profit: once the position is up >= ARM, sell when
+the price falls TRAIL below its peak since the fill, locking the rebound
+in instead of giving it back.
 
-The only exits are a wide stop-loss (catastrophe guard), the equity stop,
+The other exits are a wide stop-loss (catastrophe guard), the equity stop,
 and the forced exit just before the last batch. All other guards from v1
 stay: drop cap (reject far-above-normal drops), cooldown after two
-consecutive stop-outs, cumulative -2% equity stop, and a fallback trade at
-~85% of the window so the race's minimum-trade bar is always met.
+consecutive stop-outs, cumulative -2% equity stop, a late-entry cutoff
+(a dip that late has too little window left to recover), and a fallback
+trade at ~85% of the window so the race's minimum-trade bar is always met.
 
 Runs as `python3 -P -s /bot/main.py`. Standard library plus the vendored
 make.fun SDK shim only. No network, no wall clock, no files outside the
@@ -26,7 +28,7 @@ import makefun_bars  # noqa: E402
 SYMBOL = "CBBTC"
 BPS = 10_000
 
-# --- Strategy parameters (7) -----------------------------------------------
+# --- Strategy parameters (10) ----------------------------------------------
 # N: lookback (minutes) for the rolling high.
 # K_PCT: entry when the drop from that high is >= K_PCT% of the rolling range.
 # STABLE: no new low in the last STABLE minutes, close above the recent low.
@@ -34,6 +36,10 @@ BPS = 10_000
 # SIZE_BPS: fraction of equity per entry.
 # COOL_BARS: pause after two consecutive stop-outs.
 # MIN_DROP_BPS: minimum dip size; smaller wiggles are not entries.
+# ARM_BPS: trailing profit arms once the position is up this much.
+# TRAIL_BPS: once armed, sell when the price falls this far below its peak.
+# LATE_CUTOFF: no new signal entries at/after this bar (a dip that late has
+#   too little window left to recover); the fallback buy is exempt.
 PARAMS = {
     "N": 30,
     "K_PCT": 60,
@@ -42,6 +48,9 @@ PARAMS = {
     "SIZE_BPS": 5000,
     "COOL_BARS": 60,
     "MIN_DROP_BPS": 50,
+    "ARM_BPS": 80,
+    "TRAIL_BPS": 60,
+    "LATE_CUTOFF": 1200,
 }
 
 # --- Fixed constants ---------------------------------------------------------
@@ -63,6 +72,8 @@ class Strategy:
         self.cool_until = -1
         self.halted = False      # equity stop hit
         self.pending_exit = None
+        self.peak = None         # highest close since the fill (trailing)
+        self.armed = False       # trailing profit armed (position up >= ARM)
 
     # -- helpers -------------------------------------------------------------
     def _record_fill(self, state, fills):
@@ -75,9 +86,13 @@ class Strategy:
                     "fill_price": int(f["price"]),
                     "qty": int(f["qty"]),
                 }
+                self.peak = int(f["price"])
+                self.armed = False
                 self.trades_done += 1
             elif f.get("side") == "sell":
                 self.position = None
+                self.peak = None
+                self.armed = False
 
     def _dip_signal(self):
         """True when the price has dipped enough from the rolling high and
@@ -129,7 +144,7 @@ class Strategy:
                 return [self._sell_order(state, SELL_SLIP_CAP_BPS, "equity_stop")]
             return []
 
-        # Holding: the only exits are the wide stop-loss and the forced exit.
+        # Holding: wide stop-loss, trailing profit once armed, forced exit.
         if self.position is not None:
             fill = self.position["fill_price"]
             if close * BPS // fill <= BPS - PARAMS["SL_BPS"]:
@@ -139,6 +154,17 @@ class Strategy:
                     self.cool_until = seq + PARAMS["COOL_BARS"]
                     self.stop_outs = 0
                 return [self._sell_order(state, SELL_SLIP_CAP_BPS, "stop_loss")]
+            if self.peak is not None and close > self.peak:
+                self.peak = close
+            if not self.armed and close * BPS // fill >= BPS + PARAMS["ARM_BPS"]:
+                self.armed = True
+            if (
+                self.armed
+                and self.peak is not None
+                and close * BPS // self.peak <= BPS - PARAMS["TRAIL_BPS"]
+            ):
+                self.pending_exit = "trail"
+                return [self._sell_order(state, SELL_SLIP_CAP_BPS, "trail")]
             if seq >= FORCE_EXIT_SEQ:
                 self.pending_exit = "force_exit"
                 return [self._sell_order(state, SELL_SLIP_CAP_BPS, "force_exit")]
@@ -151,7 +177,9 @@ class Strategy:
             return []
         if seq < self.cool_until:
             return []
-        if self._dip_signal():
+        if self._dip_signal() and (
+            seq < PARAMS["LATE_CUTOFF"] or self.trades_done == 0
+        ):
             return [self._buy_order(state)]
         if seq >= FALLBACK_SEQ and self.trades_done == 0:
             return [self._buy_order(state)]

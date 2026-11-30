@@ -14,17 +14,21 @@ Buy on the dip, hold to the end of the window.
   last 3 minutes and the close above the recent low. Volatility is measured
   from the rolling high-low range, not 1-minute return std (many bars are
   flat).
-- **Exit:** hold. No trailing stop, no time stop. The only exits are a wide
-  200 bps stop-loss (catastrophe guard), the cumulative -2% equity stop, and
-  the forced exit at bar 1435 (before the last batch, whose orders are
-  rejected).
+- **Exit:** hold with a trailing profit. Once the position is up >= 0.8%
+  (ARM), sell when the price falls 0.6% (TRAIL) below its peak since the
+  fill — the rebound is locked in instead of being given back. The other
+  exits are a wide 200 bps stop-loss (catastrophe guard), the cumulative
+  -2% equity stop, and the forced exit at bar 1435 (before the last batch,
+  whose orders are rejected).
 - **Guards:** cooldown of 60 bars after two consecutive stop-outs;
-  cumulative -2% equity closes the position and stops trading; if no trade
-  has happened by bar 1224 (~85% of the window) a fallback buy guarantees
-  the race's minimum-trade bar.
+  cumulative -2% equity closes the position and stops trading; no new
+  signal entries after bar 1200 (a dip that late has too little window
+  left to recover — in the dev window the only late entry lost $8.50);
+  if no trade has happened by bar 1224 (~85% of the window) a fallback
+  buy guarantees the race's minimum-trade bar.
 - **Sizing:** 50% of equity per entry. Long-only, at most one position.
 
-## Parameters (7)
+## Parameters (10)
 
 | Param | Value |
 | --- | --- |
@@ -35,22 +39,27 @@ Buy on the dip, hold to the end of the window.
 | SIZE_BPS | 5000 |
 | COOL_BARS | 60 |
 | MIN_DROP_BPS | 50 |
+| ARM_BPS (trailing arms) | 80 |
+| TRAIL_BPS (trailing give-back) | 60 |
+| LATE_CUTOFF (no new entries) | 1200 |
 
 ## Local grade (dev window, 28–29 Nov 2026, 1440 bars)
 
-| Metric | v2 | v1 (scalp) |
-| --- | --- | --- |
-| Net PnL | **+$3.58** | +$1.33 |
-| Max drawdown | 1.37% | 0.71% |
-| Round trips | 1 | 7 |
-| PnL at 1.5x costs | +$3.37 | +$0.49 |
+Simulator numbers (grade-local to confirm):
 
-One trade: bought the dip at bar 635 (fill ~58,777) and held to the forced
-exit at bar 1435 (fill ~59,244). The whole result rests on that single
-entry — a strength in the dev window (the rebound was kept whole) and the
-main risk in the race window (if the first dip keeps cascading, the wide
-stop caps the loss at ~2% of the position, and the equity stop caps the
-total at -2%).
+| Metric | v2 (dip + hold + trail) | v2 pure hold | v1 (scalp) |
+| --- | --- | --- | --- |
+| Net PnL | **+$12.23** | +$3.58 | +$1.33 |
+| Max drawdown | 0.50% | 1.37% | 0.71% |
+| Round trips | 2 | 1 | 7 |
+| PnL at 1.5x costs | +$11.83 | +$3.37 | +$0.49 |
+
+Two trades: bought the dip at bar 635 (fill ~58,777), trailed out at bar
+956 (+$5.55); bought the next dip at bar 963, trailed out at bar 1249
+(+$6.68). The trailing profit locks each rebound in; the late-entry
+cutoff blocks the losing dip at bar 1353 that cost $8.50 without it.
+Trailing arm/trail values sit on a plateau ($10.29–$13.10 across
+60/40–120/80), not a single peak.
 
 ## Files
 
