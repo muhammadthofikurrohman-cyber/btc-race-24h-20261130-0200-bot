@@ -20,12 +20,17 @@ Buy on the dip, hold to the end of the window.
   exits are a wide 200 bps stop-loss (catastrophe guard), the cumulative
   -2% equity stop, and the forced exit at bar 1435 (before the last batch,
   whose orders are rejected).
+- **All-in rule (rev. 1 Dec):** once 60% of the window has passed (bar
+  864), idle capital is deployed to 95% of equity. If no trade has
+  happened yet, the fallback buys 95% instead of 50%; if a 50% position
+  is open (or opens later), it is topped up once per position to 95%
+  total exposure, at the blended entry price. A top-up never fires into
+  a stop-out: the stop-loss and trailing checks run first on every bar.
+  The pre-revision 50% version is kept on tag `v2-50pct`.
 - **Guards:** cooldown of 60 bars after two consecutive stop-outs;
   cumulative -2% equity closes the position and stops trading; no new
   signal entries after bar 1200 (a dip that late has too little window
-  left to recover — in the dev window the only late entry lost $8.50);
-  if no trade has happened by bar 1224 (~85% of the window) a fallback
-  buy guarantees the race's minimum-trade bar.
+  left to recover — in the dev window the only late entry lost $8.50).
 - **Sizing:** 50% of equity per entry. Long-only, at most one position.
 
 ## Parameters (10)
@@ -46,24 +51,25 @@ Buy on the dip, hold to the end of the window.
 ## Local grade (dev window, 28–29 Nov 2026, 1440 bars)
 
 `makefun grade-local --driver process`, run 2x — action logs byte-identical
-(hash `cfee1207…`), commit `82badf0`:
+(hash `9f154717…`), commit `bfacb11` (all-in revision):
 
-| Metric | v2 (dip + hold + trail) | v2 pure hold | v1 (scalp) |
-| --- | --- | --- | --- |
-| Net PnL | **+$12.23** | +$3.58 | +$1.33 |
-| Max drawdown | 0.50% | 1.37% | 0.71% |
-| Round trips | 2 | 1 | 7 |
-| Fees | $0.81 | — | $1.68 |
-| PnL at 1.5x costs (sim) | +$11.83 | +$3.37 | +$0.49 |
+| Metric | v2 revised (all-in 95%) | v2 50% | v1 (scalp) | v3 (dip + hold) |
+| --- | --- | --- | --- | --- |
+| Net PnL | **+$19.55** | +$12.23 | +$1.33 | -$3.87 |
+| Max drawdown | 0.91% | 0.50% | 0.71% | 2.64% |
+| Filled orders | 6 | 4 | 14 | 1 |
+| Fees | $1.53 | $0.81 | $1.68 | $0.76 |
+| PnL at 1.5x costs (sim) | +$18.78 | +$11.83 | +$0.49 | — |
 
-Two trades: bought the dip at bar 635 (fill ~58,777), trailed out at bar
-956 (+$5.55); bought the next dip at bar 963, trailed out at bar 1249
-(+$6.68). The trailing profit locks each rebound in; the late-entry
-cutoff blocks the losing dip at bar 1353 that cost $8.50 without it.
-Neighbours all stay profitable: K 50/70 → +$13.54/+$10.05, MIN_DROP
-40/60 → +$7.09/+$5.55, N=45 → +$7.45, SIZE 40% → +$10.01, ARM/TRAIL
-100/50 → +$13.10, cutoff 1100/1300 → +$12.23. Synthetic stress:
-crash -5% → -$4.99 (DD 0.50%), flat → -$1.26, uptrend +5% → +$2.31.
+Two round trips, both topped up to ~95%: bought the dip at bar 635
+($500), topped up at bar 864 (~+$450), trailed out at bar 956; bought
+the next dip at bar 963 ($500), topped up at bar 964, trailed out at
+bar 1249. Neighbours all stay profitable: K 50/70 → +$21.79/+$15.36,
+MIN_DROP 40/60 → +$14.39/+$7.47, N=45 → +$14.65, ARM/TRAIL 100/50 →
++$21.21, cutoff 1100 → +$19.55. Synthetic stress (sim): crash -5% →
+-$20.90 (DD 2.09%, the 95% fallback at bar 864 rides the fall),
+flat → -$3.81, uptrend +5% → +$14.64. The all-in rule lifts the dev
+result but also lifts the worst case — the trade-off is real.
 
 ## Files
 
