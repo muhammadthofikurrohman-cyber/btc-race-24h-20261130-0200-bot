@@ -1,8 +1,14 @@
+[![make.fun · btc-race-24h-20261130-0200](https://make.fun/badge/btc-race-24h-20261130-0200.svg)](https://make.fun/bounty/btc-race-24h-20261130-0200?utm_source=github&utm_medium=readme&utm_campaign=btc-race-24h-20261130-0200)
+[![rank](https://make.fun/badge/btc-race-24h-20261130-0200/muhammadthofikurrohman-cyber/btc-race-24h-20261130-0200-bot/rank.svg)](https://make.fun/bounty/btc-race-24h-20261130-0200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=btc-race-24h-20261130-0200)
+[![reward](https://make.fun/badge/btc-race-24h-20261130-0200/muhammadthofikurrohman-cyber/btc-race-24h-20261130-0200-bot/reward.svg)](https://make.fun/bounty/btc-race-24h-20261130-0200?utm_source=github&utm_medium=readme&utm_campaign=btc-race-24h-20261130-0200)
+
 # BTC 24h race bot — v2 "buy on the dip, hold"
 
 Entry for the make.fun bounty **"Race a BTC trading bot live for 24 hours"**
-(`btc-race-24h-20261130-0200`). Paper money, cbBTC/USDC, 1-minute bars,
+([btc-race-24h-20261130-0200](https://make.fun/bounty/btc-race-24h-20261130-0200)). Paper money, cbBTC/USDC, 1-minute bars,
 protocol `agent-fun/bars-replay/v1`.
+
+Built by [@thofix-05](https://make.fun/r/dsynvzz0) — try make.fun: https://make.fun/r/dsynvzz0
 
 ## Strategy
 
