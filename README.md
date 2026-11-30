@@ -45,21 +45,25 @@ Buy on the dip, hold to the end of the window.
 
 ## Local grade (dev window, 28–29 Nov 2026, 1440 bars)
 
-Simulator numbers (grade-local to confirm):
+`makefun grade-local --driver process`, run 2x — action logs byte-identical
+(hash `cfee1207…`), commit `82badf0`:
 
 | Metric | v2 (dip + hold + trail) | v2 pure hold | v1 (scalp) |
 | --- | --- | --- | --- |
 | Net PnL | **+$12.23** | +$3.58 | +$1.33 |
 | Max drawdown | 0.50% | 1.37% | 0.71% |
 | Round trips | 2 | 1 | 7 |
-| PnL at 1.5x costs | +$11.83 | +$3.37 | +$0.49 |
+| Fees | $0.81 | — | $1.68 |
+| PnL at 1.5x costs (sim) | +$11.83 | +$3.37 | +$0.49 |
 
 Two trades: bought the dip at bar 635 (fill ~58,777), trailed out at bar
 956 (+$5.55); bought the next dip at bar 963, trailed out at bar 1249
 (+$6.68). The trailing profit locks each rebound in; the late-entry
 cutoff blocks the losing dip at bar 1353 that cost $8.50 without it.
-Trailing arm/trail values sit on a plateau ($10.29–$13.10 across
-60/40–120/80), not a single peak.
+Neighbours all stay profitable: K 50/70 → +$13.54/+$10.05, MIN_DROP
+40/60 → +$7.09/+$5.55, N=45 → +$7.45, SIZE 40% → +$10.01, ARM/TRAIL
+100/50 → +$13.10, cutoff 1100/1300 → +$12.23. Synthetic stress:
+crash -5% → -$4.99 (DD 0.50%), flat → -$1.26, uptrend +5% → +$2.31.
 
 ## Files
 
