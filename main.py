@@ -9,9 +9,15 @@ in instead of giving it back.
 The other exits are a wide stop-loss (catastrophe guard), the equity stop,
 and the forced exit just before the last batch. All other guards from v1
 stay: drop cap (reject far-above-normal drops), cooldown after two
-consecutive stop-outs, cumulative -2% equity stop, a late-entry cutoff
-(a dip that late has too little window left to recover), and a fallback
-trade at ~85% of the window so the race's minimum-trade bar is always met.
+consecutive stop-outs, cumulative -2% equity stop, and a late-entry cutoff
+(a dip that late has too little window left to recover).
+
+All-in rule: once 60% of the window has passed, idle capital is deployed
+to 95% of equity. If no trade has happened yet, the fallback buys 95%
+instead of 50%; if a 50% position is open (or opens later), it is topped
+up to 95% total exposure — one top-up per position, blended entry price.
+A top-up never fires into a stop-out: the stop-loss and trailing checks
+run first on every bar.
 
 Runs as `python3 -P -s /bot/main.py`. Standard library plus the vendored
 make.fun SDK shim only. No network, no wall clock, no files outside the
@@ -56,7 +62,9 @@ PARAMS = {
 # --- Fixed constants ---------------------------------------------------------
 DROP_CAP_BPS = 200        # reject drops far above normal (likely a cascade)
 EQUITY_STOP_BPS = -200    # cumulative -2% equity -> close and stop trading
-FALLBACK_SEQ = 1224       # ~85% of the 1440-bar window: minimal fallback trade
+FALLBACK_SEQ = 864        # ~60% of the 1440-bar window: all-in fallback trade
+ALLIN_SEQ = 864           # ~60%: top an open 50% position up to 95%
+ALLIN_BPS = 9500          # all-in target exposure (fraction of equity)
 FORCE_EXIT_SEQ = 1435     # sell while fills are still accepted
 BUY_SLIP_CAP_BPS = 200
 SELL_SLIP_CAP_BPS = 500
@@ -74,6 +82,7 @@ class Strategy:
         self.pending_exit = None
         self.peak = None         # highest close since the fill (trailing)
         self.armed = False       # trailing profit armed (position up >= ARM)
+        self.topped_up = False   # all-in top-up already used (once per window)
 
     # -- helpers -------------------------------------------------------------
     def _record_fill(self, state, fills):
@@ -82,17 +91,30 @@ class Strategy:
             if f.get("status") != "filled":
                 continue
             if f.get("side") == "buy":
-                self.position = {
-                    "fill_price": int(f["price"]),
-                    "qty": int(f["qty"]),
-                }
-                self.peak = int(f["price"])
-                self.armed = False
+                qty = int(f["qty"])
+                price = int(f["price"])
+                if self.position is not None:
+                    # Top-up fill: blend into the existing position, keep
+                    # the trailing peak and armed state (do not reset them).
+                    old = self.position
+                    total_qty = old["qty"] + qty
+                    blended = (
+                        old["qty"] * old["fill_price"] + qty * price
+                    ) // total_qty
+                    self.position = {"fill_price": blended, "qty": total_qty}
+                    if self.peak is not None:
+                        self.peak = max(self.peak, price)
+                else:
+                    self.position = {"fill_price": price, "qty": qty}
+                    self.peak = price
+                    self.armed = False
                 self.trades_done += 1
             elif f.get("side") == "sell":
                 self.position = None
                 self.peak = None
                 self.armed = False
+                # A new position opened after 60% gets its own top-up.
+                self.topped_up = False
 
     def _dip_signal(self):
         """True when the price has dipped enough from the rolling high and
@@ -165,6 +187,14 @@ class Strategy:
             ):
                 self.pending_exit = "trail"
                 return [self._sell_order(state, SELL_SLIP_CAP_BPS, "trail")]
+            # All-in top-up: once 60% of the window has passed, if only
+            # the first 50% is deployed, buy the rest up to 95% of equity
+            # (once per window; never on/after the forced-exit bar).
+            if seq >= ALLIN_SEQ and not self.topped_up and seq < FORCE_EXIT_SEQ:
+                self.topped_up = True
+                order = self._topup_order(state, close)
+                if order is not None:
+                    return [order]
             if seq >= FORCE_EXIT_SEQ:
                 self.pending_exit = "force_exit"
                 return [self._sell_order(state, SELL_SLIP_CAP_BPS, "force_exit")]
@@ -182,14 +212,33 @@ class Strategy:
         ):
             return [self._buy_order(state)]
         if seq >= FALLBACK_SEQ and self.trades_done == 0:
-            return [self._buy_order(state)]
+            return [self._buy_order(state, ALLIN_BPS)]
         return []
 
     # -- orders ------------------------------------------------------------------
-    def _buy_order(self, state):
+    def _buy_order(self, state, size_bps=None):
         equity = int(state.equity)
-        notional = equity * PARAMS["SIZE_BPS"] // BPS
+        notional = equity * (size_bps or PARAMS["SIZE_BPS"]) // BPS
         notional = max(notional, 100 * 1_000_000)  # min buy 100 USDC
+        return {
+            "symbol": SYMBOL,
+            "side": "buy",
+            "notional_quote_units": str(notional),
+            "max_slippage_bps": BUY_SLIP_CAP_BPS,
+        }
+
+    def _topup_order(self, state, close):
+        """Buy exactly the gap between the current position value (at this
+        bar's close) and 95% of equity, clamped to cash and weight room."""
+        held = self.position
+        if held is None:
+            return None
+        equity = int(state.equity)
+        value = held["qty"] * close * 10**6 // 10 ** (8 + 5)
+        notional = equity * ALLIN_BPS // BPS - value
+        notional = min(notional, state.cash, state.weight_room(SYMBOL))
+        if notional < 1_000_000:  # below the 1 USDC harness minimum
+            return None
         return {
             "symbol": SYMBOL,
             "side": "buy",
